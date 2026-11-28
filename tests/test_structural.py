@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -96,12 +97,31 @@ def test_staged_add_modify_delete_rename_import_is_schema_valid_and_golden(tmp_p
         ("contains", "sym::add.py::added", "sym::add.py::added.child"),
         ("calls", "sym::add.py::added", "sym::add.py::added.child"),
     }
+    blob_ids_by_path = {}
     for file_entry in artifact["files"]:
         provenance = json.loads(file_entry["evidence"][0]["detail"])
         assert provenance["old_oid"] is None or len(provenance["old_oid"]) == 40
         assert provenance["new_oid"] is None or len(provenance["new_oid"]) == 40
         assert provenance["old_sha256"] is None or len(provenance["old_sha256"]) == 64
         assert provenance["new_sha256"] is None or len(provenance["new_sha256"]) == 64
+        blob_ids_by_path[file_entry["path"]] = {
+            item for item in (provenance["old_oid"], provenance["new_oid"]) if item
+        }
+
+    # Every Tree-sitter-derived symbol and relationship must identify the exact
+    # immutable blob and analyzer/query that produced it. This prevents a
+    # renderer or optional prose layer from turning structural findings into
+    # untraceable claims.
+    for finding in [*artifact["symbols"], *artifact["relationships"]]:
+        for evidence in finding["evidence"]:
+            detail = evidence["detail"]
+            match = re.fullmatch(
+                r"analyzer=diffgraph-python-tree-sitter;parser=tree-sitter-language-pack@[^;]+;"
+                r"query=python-structure-v2;blob=([0-9a-f]{40})",
+                detail,
+            )
+            assert match, detail
+            assert match.group(1) in blob_ids_by_path[evidence["file"]]
 
     golden_path = Path(__file__).parent / "fixtures/python_topology.json"
     expected = json.loads(golden_path.read_text())
