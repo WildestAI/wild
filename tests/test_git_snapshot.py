@@ -941,3 +941,43 @@ def test_ref_comparison_merges_index_removal_with_untracked_working_file(tmp_pat
     entry = result.entries[0]
     assert entry.old_oid == oid(repo, "HEAD:edited.py")
     assert entry.new_oid == git(repo, "hash-object", "edited.py").decode().strip()
+
+
+def test_staged_ref_comparison_uses_index_without_worktree_or_untracked_files(tmp_path):
+    """`git diff --cached REF` must retain exact index-only provenance.
+
+    A staged comparison is intentionally independent of later working-tree
+    edits and ordinary untracked files; including either would make an
+    immutable REF-to-index artifact non-reproducible.
+    """
+    from diffgraph.git_snapshot import resolve_against_commit
+
+    repo = make_repo(tmp_path)
+    write(repo, "tracked.py", b"value = 'base'\n")
+    commit_all(repo, "base")
+    base_oid = oid(repo, "HEAD")
+    previous_blob = oid(repo, "HEAD:tracked.py")
+
+    write(repo, "tracked.py", b"value = 'staged'\n")
+    git(repo, "add", "--", "tracked.py")
+    staged_blob = index_oid(repo, "tracked.py")
+    write(repo, "tracked.py", b"value = 'worktree-only'\n")
+    write(repo, "untracked.py", b"value = 'untracked'\n")
+
+    result = resolve_against_commit(str(repo), "HEAD", staged=True)
+
+    assert result.warnings == ()
+    assert (result.base_ref, result.base_oid, result.staged) == (
+        "HEAD", base_oid, True,
+    )
+    assert result.entries == (
+        git_snapshot.SnapshotEntry(
+            status="M",
+            old_path="tracked.py",
+            new_path="tracked.py",
+            old_mode="100644",
+            new_mode="100644",
+            old_oid=previous_blob,
+            new_oid=staged_blob,
+        ),
+    )
