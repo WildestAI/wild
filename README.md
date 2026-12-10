@@ -118,8 +118,9 @@ the resolved immutable comparison endpoints (`base_ref`, `head_ref`), plus
 bases produce structured warnings instead of false changes.
 
 Put pathspecs after `--`. Pathspecs are interpreted relative to the directory
-where `wild` is invoked, matching Git's command-line behavior. Both endpoints
-of a commit range are required. A single operand that is not a commit
+where `wild` is invoked, matching Git's command-line behavior; Git's explicit
+root-anchored `:(top)` and `:/` pathspec forms remain anchored at the repository
+root. Both endpoints of a commit range are required. A single operand that is not a commit
 (e.g. a mistyped ref or a pathspec without `--`) is a usage error, never an
 empty diff.
 
