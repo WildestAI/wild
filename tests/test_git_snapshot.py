@@ -569,6 +569,21 @@ def test_pathspecs_are_relative_to_the_calling_subdirectory(tmp_path):
     assert [entry.new_path for entry in result.entries] == ["src/app.py"]
 
 
+def test_top_magic_pathspec_preserves_explicit_repository_root_scope(tmp_path):
+    """``:(top)`` must not be rewritten relative to the caller directory."""
+    repo = make_repo(tmp_path)
+    write(repo, "src/app.py", b"value = 1\n")
+    write(repo, "other/app.py", b"value = 1\n")
+    commit_all(repo)
+    write(repo, "src/app.py", b"value = 2\n")
+    write(repo, "other/app.py", b"value = 2\n")
+
+    result = resolve_unstaged(str(repo / "src"), [":(top)other/*.py"])
+
+    assert result.warnings == ()
+    assert [entry.new_path for entry in result.entries] == ["other/app.py"]
+
+
 def test_unstaged_symlink_hashes_raw_target_without_attributes(tmp_path):
     repo = make_repo(tmp_path)
     write(repo, ".gitattributes", b"*.py filter=decorate\n")
