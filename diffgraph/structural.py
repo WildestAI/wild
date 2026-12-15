@@ -492,12 +492,31 @@ def _parse_python(
         ancestor = node.parent
         while ancestor is not None:
             if ancestor.type == "lambda":
+                body = ancestor.child_by_field_name("body")
+                # Defaults are evaluated in the enclosing scope. Only calls in
+                # the lambda body see its parameter bindings; an outer lambda
+                # may still bind a name used by a nested lambda default.
+                if body is None or not (
+                    body.start_byte <= node.start_byte
+                    and node.end_byte <= body.end_byte
+                ):
+                    ancestor = ancestor.parent
+                    continue
                 parameters = next(
                     (child for child in ancestor.children if child.type == "lambda_parameters"),
                     None,
                 )
                 if parameters is not None:
-                    found.update(identifiers(parameters))
+                    for parameter in parameters.named_children:
+                        name = parameter.child_by_field_name("name")
+                        if name is not None:
+                            found.update(identifiers(name))
+                        elif parameter.type in (
+                            "identifier",
+                            "list_splat_pattern",
+                            "dictionary_splat_pattern",
+                        ):
+                            found.update(identifiers(parameter))
             ancestor = ancestor.parent
         return tuple(sorted(found))
 
@@ -587,10 +606,17 @@ def _parse_python(
                         # Bare names only: ``pkg.Base`` is attribute dispatch,
                         # and ``metaclass=...`` is a keyword argument.
                         if base.type == "identifier":
-                            calls.append(_Call(
-                                parent, _node_text(content, base), node.start_point[0] + 1,
-                                node.start_byte, header, (), "inherits", qname,
-                            ))
+                            calls.append(
+                                _Call(
+                                    parent,
+                                    _node_text(content, base),
+                                    node.start_point[0] + 1,
+                                    node.start_byte,
+                                    header,
+                                    kind="inherits",
+                                    subject=qname,
+                                )
+                            )
                 # A declaration overwrites an imported binding in its enclosing
                 # scope, but only after its declaration header is evaluated.
                 body = node.child_by_field_name("body")
