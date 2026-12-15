@@ -110,6 +110,10 @@ class _Call:
     position: int
     snippet: str
     comprehension_bindings: Tuple[str, ...] = ()
+    # Lambdas have lexical parameter scopes but are intentionally not emitted
+    # as structural symbols. Keep their bindings on the call so an imported
+    # name cannot be resolved through a lambda parameter of the same spelling.
+    lambda_bindings: Tuple[str, ...] = ()
     # "inherits": a base class in ``class subject(name)``. Bases are evaluated
     # in the class's enclosing scope, so ``caller`` is that scope and the
     # resolved edge starts at ``subject`` (the class).
@@ -476,6 +480,27 @@ def _parse_python(
             ancestor = ancestor.parent
         return tuple(sorted(found))
 
+    def enclosing_lambda_bindings(node) -> Tuple[str, ...]:
+        """Return parameters bound by lambdas enclosing ``node``.
+
+        Lambda parameters are local bindings just like function parameters, but
+        lambdas do not become DiffGraph symbols. Preserve their scope only for
+        conservative call resolution so ``lambda target: target()`` cannot be
+        misreported as a call to an imported ``target``.
+        """
+        found = set()
+        ancestor = node.parent
+        while ancestor is not None:
+            if ancestor.type == "lambda":
+                parameters = next(
+                    (child for child in ancestor.children if child.type == "lambda_parameters"),
+                    None,
+                )
+                if parameters is not None:
+                    found.update(identifiers(parameters))
+            ancestor = ancestor.parent
+        return tuple(sorted(found))
+
     def is_inside_lambda(node) -> bool:
         """Return whether node belongs to a lambda's lexical scope."""
         ancestor = node.parent
@@ -703,6 +728,7 @@ def _parse_python(
                         node.start_byte,
                         _node_text(content, node),
                         enclosing_comprehension_bindings(node),
+                        enclosing_lambda_bindings(node),
                     )
                 )
 
@@ -1011,7 +1037,7 @@ def _resolve_call_target(
     are deliberately left unresolved. Attribute calls and ambiguous duplicate
     definitions are likewise omitted rather than guessed.
     """
-    if call.name in call.comprehension_bindings:
+    if call.name in call.comprehension_bindings or call.name in call.lambda_bindings:
         return None
     candidates: List[str] = []
     current_name = call.caller
