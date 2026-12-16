@@ -1762,6 +1762,7 @@ def analyze_local_diff(
                         "source_id": "file::" + output_path,
                         "target_id": "file::" + resolved_path,
                         "analysis_source": "structural",
+                        "resolution_method": "resolved",
                         "evidence": evidence,
                         "label": "resolved module: " + module,
                     }
@@ -1781,6 +1782,7 @@ def analyze_local_diff(
                             "source_id": "file::" + output_path,
                             "target_id": declaration_id,
                             "analysis_source": "structural",
+                            "resolution_method": "resolved",
                             "evidence": evidence,
                             "label": "resolved binding: " + binding,
                         }
@@ -1793,6 +1795,7 @@ def analyze_local_diff(
                         "source_id": "file::" + output_path,
                         "target_id": target,
                         "analysis_source": "structural",
+                        "resolution_method": "unresolved_external",
                         "evidence": evidence,
                         "label": "unresolved/external module: " + module,
                     }

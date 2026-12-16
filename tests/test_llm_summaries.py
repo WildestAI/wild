@@ -257,7 +257,7 @@ def test_summaries_cover_changed_nodes_and_never_change_topology(repo):
     assert result.llm_calls == 1 and result.warnings == []
     assert "+    return 2" in client.prompts[0]  # exact snapshot diff was sent
     before = artifact.value
-    assert enriched["schema_version"] == "2.1"
+    assert enriched["schema_version"] == "2.2"
     assert enriched["relationships"] == before["relationships"]
     assert [s["id"] for s in enriched["symbols"]] == [s["id"] for s in before["symbols"]]
     value = next(s for s in enriched["symbols"] if s["id"] == "sym::app.py::value")
@@ -285,7 +285,7 @@ def test_relay_failures_become_scoped_warnings_but_missing_key_propagates(repo):
     ).value
     # Code left the machine even though no summary came back.
     assert enriched["metadata"]["privacy_tier"] == "cloud_llm"
-    assert enriched["schema_version"] == "2.1"
+    assert enriched["schema_version"] == "2.2"
 
     with pytest.raises(MissingProviderKey):
         summarize_artifact(artifact, FakeClient(MissingProviderKey("openai")), "gpt-5-mini")
@@ -344,7 +344,7 @@ def test_cli_llm_json_keeps_stdout_pure_and_adds_summaries(repo, monkeypatch):
 
     assert result.exit_code == 0, result.output
     artifact = json.loads(result.stdout)
-    assert artifact["schema_version"] == "2.1"
+    assert artifact["schema_version"] == "2.2"
     assert "Summarizing with claude-haiku-5-5" in result.stderr
 
 
@@ -360,7 +360,7 @@ def test_cli_llm_html_report_embeds_summaries(repo, monkeypatch):
     assert result.exit_code == 0, result.output
     report = destination.read_text(encoding="utf-8")
     assert "Summary of sym::app.py::value." in report
-    assert '"schema_version": "2.1"' in report or '"schema_version":"2.1"' in report
+    assert '"schema_version": "2.2"' in report or '"schema_version":"2.2"' in report
 
 
 def test_cli_llm_terminal_shows_summaries_and_provenance(repo, monkeypatch):

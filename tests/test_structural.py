@@ -304,7 +304,7 @@ def test_binary_python_snapshot_preserves_identity_without_parsing(tmp_path, sta
     artifact = analyze_local_diff(str(root), staged=staged)
 
     assert_valid(artifact)
-    assert artifact["schema_version"] == "2.1"
+    assert artifact["schema_version"] == "2.2"
     assert artifact["symbols"] == []
     assert artifact["relationships"] == []
     assert artifact["metadata"]["files_analyzed"] == 0
@@ -1613,6 +1613,7 @@ def test_relative_from_imports_preserve_package_evidence_and_call_bindings(tmp_p
         if item["kind"] == "imports"
     )
     assert import_edge["label"] == "unresolved/external module: ..pkg"
+    assert import_edge["resolution_method"] == "unresolved_external"
     calls = [item for item in artifact["relationships"] if item["kind"] == "calls"]
     assert len(calls) == 1
     assert calls[0]["source_id"] == "sym::relative_calls.py::caller"
@@ -1664,6 +1665,9 @@ def test_changeset_python_imports_resolve_across_files_conservatively(tmp_path):
     assert relationships[(
         "imports", "file::package/client.py", "file::package/worker.py"
     )]["label"] == "resolved module: .worker"
+    assert relationships[(
+        "imports", "file::package/client.py", "file::package/worker.py"
+    )]["resolution_method"] == "resolved"
     assert (
         "calls", "sym::package/client.py::caller", "sym::package/worker.py::run"
     ) in relationships
@@ -1673,6 +1677,9 @@ def test_changeset_python_imports_resolve_across_files_conservatively(tmp_path):
     assert (
         "imports", "file::fallback.py", "file::package/worker.py"
     ) in relationships
+    assert relationships[(
+        "imports", "file::fallback.py", "file::package/worker.py"
+    )]["resolution_method"] == "resolved"
     # A name that is not a callable declaration must retain the local import
     # stub; a call edge must never point at a file node.
     assert (

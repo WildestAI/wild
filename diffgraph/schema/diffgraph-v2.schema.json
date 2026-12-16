@@ -361,8 +361,8 @@
         },
         "resolution_method": {
           "type": ["string", "null"],
-          "enum": ["import_grounded", "resolved", "heuristic", null],
-          "description": "For 'calls' relationships: how the target was resolved. 'import_grounded' = explicit import + call site, not full project indexing."
+          "enum": ["import_grounded", "resolved", "unresolved_external", "heuristic", null],
+          "description": "How a structural relationship target was resolved. 'import_grounded' = explicit import + call site, not full project indexing. 'unresolved_external' (schema 2.2+) identifies an import kept as a local evidence node because no changed-file target was proven."
         },
         "evidence": {
           "type": "array",
