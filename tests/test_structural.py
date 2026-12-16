@@ -1731,16 +1731,16 @@ def test_resolved_import_bindings_link_files_to_imported_declarations(tmp_path):
 
     assert_valid(artifact)
     bindings = {
-        (item["source_id"], item["target_id"]): item["label"]
+        (item["source_id"], item["target_id"]): (item["label"], item["resolution_method"])
         for item in artifact["relationships"]
         if item["kind"] == "imports" and item["label"].startswith("resolved binding")
     }
     # One edge per imported declaration, even when imported twice; undeclared
     # names, methods, and whole-module imports bind no declaration.
     assert bindings == {
-        ("file::package/client.py", "sym::package/worker.py::run"): "resolved binding: go",
-        ("file::package/client.py", "sym::package/worker.py::LIMIT"): "resolved binding: LIMIT",
-        ("file::package/client.py", "sym::package/worker.py::Engine"): "resolved binding: Engine",
+        ("file::package/client.py", "sym::package/worker.py::run"): ("resolved binding: go", "resolved"),
+        ("file::package/client.py", "sym::package/worker.py::LIMIT"): ("resolved binding: LIMIT", "resolved"),
+        ("file::package/client.py", "sym::package/worker.py::Engine"): ("resolved binding: Engine", "resolved"),
     }
     relationship_ids = [item["id"] for item in artifact["relationships"]]
     assert len(relationship_ids) == len(set(relationship_ids))

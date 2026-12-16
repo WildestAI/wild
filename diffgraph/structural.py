@@ -1367,7 +1367,8 @@ def _context_callers(
                 seen_imports.add(edge_id)
                 edges.append({
                     "id": edge_id, "kind": "imports", "source_id": "file::" + path, "target_id": target,
-                    "analysis_source": "structural", "label": "resolved binding: " + binding,
+                    "analysis_source": "structural", "resolution_method": "resolved",
+                    "label": "resolved binding: " + binding,
                     "evidence": [{
                         "kind": "import_statement", "file": path, "line_start": item.line,
                         "line_end": item.line, "snippet": item.snippet, "detail": _parser_provenance(oid),
