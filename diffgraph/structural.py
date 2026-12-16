@@ -1028,6 +1028,11 @@ def _resolved_import_targets(
             module_path = import_paths.get((parsed.path, key))
             if not module or module_path is None:
                 continue
+            # A namespace-child fallback resolves the imported module itself
+            # (``from package import child`` -> ``package/child.py``), not a
+            # declaration with the same spelling inside that module.
+            if modules.get(module) is None:
+                continue
             bindings: Dict[str, str] = {}
             declarations = symbols_by_path[module_path]
             for binding, imported_name in zip(item.bindings, item.imported_names):

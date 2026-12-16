@@ -1772,6 +1772,27 @@ def test_namespace_package_child_imports_resolve_without_init_files(tmp_path):
     )
 
 
+def test_namespace_child_import_does_not_bind_matching_declaration(tmp_path):
+    """A namespace-child fallback imports the child module, not its contents."""
+    root = repo(tmp_path)
+    write(root, "package/child.py", "def child():\n    return 1\n")
+    write(root, "consumer.py", "from package import child\n")
+    git(root, "add", "package", "consumer.py")
+
+    artifact = analyze_local_diff(str(root), staged=True)
+
+    assert_valid(artifact)
+    imports = {
+        (item["source_id"], item["target_id"]): item
+        for item in artifact["relationships"]
+        if item["kind"] == "imports"
+    }
+    assert ("file::consumer.py", "file::package/child.py") in imports
+    assert (
+        "file::consumer.py", "sym::package/child.py::child"
+    ) not in imports
+
+
 def test_cross_file_import_resolution_handles_module_named_callables(tmp_path):
     """A callable with the same name as its module resolves to its symbol."""
     root = repo(tmp_path)
