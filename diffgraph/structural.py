@@ -110,6 +110,10 @@ class _Call:
     position: int
     snippet: str
     comprehension_bindings: Tuple[str, ...] = ()
+    # Lambdas have lexical parameter scopes but are intentionally not emitted
+    # as structural symbols. Keep their bindings on the call so an imported
+    # name cannot be resolved through a lambda parameter of the same spelling.
+    lambda_bindings: Tuple[str, ...] = ()
     # "inherits": a base class in ``class subject(name)``. Bases are evaluated
     # in the class's enclosing scope, so ``caller`` is that scope and the
     # resolved edge starts at ``subject`` (the class).
@@ -476,6 +480,46 @@ def _parse_python(
             ancestor = ancestor.parent
         return tuple(sorted(found))
 
+    def enclosing_lambda_bindings(node) -> Tuple[str, ...]:
+        """Return parameters bound by lambdas enclosing ``node``.
+
+        Lambda parameters are local bindings just like function parameters, but
+        lambdas do not become DiffGraph symbols. Preserve their scope only for
+        conservative call resolution so ``lambda target: target()`` cannot be
+        misreported as a call to an imported ``target``.
+        """
+        found = set()
+        ancestor = node.parent
+        while ancestor is not None:
+            if ancestor.type == "lambda":
+                body = ancestor.child_by_field_name("body")
+                # Defaults are evaluated in the enclosing scope. Only calls in
+                # the lambda body see its parameter bindings; an outer lambda
+                # may still bind a name used by a nested lambda default.
+                if body is None or not (
+                    body.start_byte <= node.start_byte
+                    and node.end_byte <= body.end_byte
+                ):
+                    ancestor = ancestor.parent
+                    continue
+                parameters = next(
+                    (child for child in ancestor.children if child.type == "lambda_parameters"),
+                    None,
+                )
+                if parameters is not None:
+                    for parameter in parameters.named_children:
+                        name = parameter.child_by_field_name("name")
+                        if name is not None:
+                            found.update(identifiers(name))
+                        elif parameter.type in (
+                            "identifier",
+                            "list_splat_pattern",
+                            "dictionary_splat_pattern",
+                        ):
+                            found.update(identifiers(parameter))
+            ancestor = ancestor.parent
+        return tuple(sorted(found))
+
     def is_inside_lambda(node) -> bool:
         """Return whether node belongs to a lambda's lexical scope."""
         ancestor = node.parent
@@ -562,10 +606,17 @@ def _parse_python(
                         # Bare names only: ``pkg.Base`` is attribute dispatch,
                         # and ``metaclass=...`` is a keyword argument.
                         if base.type == "identifier":
-                            calls.append(_Call(
-                                parent, _node_text(content, base), node.start_point[0] + 1,
-                                node.start_byte, header, (), "inherits", qname,
-                            ))
+                            calls.append(
+                                _Call(
+                                    parent,
+                                    _node_text(content, base),
+                                    node.start_point[0] + 1,
+                                    node.start_byte,
+                                    header,
+                                    kind="inherits",
+                                    subject=qname,
+                                )
+                            )
                 # A declaration overwrites an imported binding in its enclosing
                 # scope, but only after its declaration header is evaluated.
                 body = node.child_by_field_name("body")
@@ -703,6 +754,7 @@ def _parse_python(
                         node.start_byte,
                         _node_text(content, node),
                         enclosing_comprehension_bindings(node),
+                        enclosing_lambda_bindings(node),
                     )
                 )
 
@@ -1011,7 +1063,7 @@ def _resolve_call_target(
     are deliberately left unresolved. Attribute calls and ambiguous duplicate
     definitions are likewise omitted rather than guessed.
     """
-    if call.name in call.comprehension_bindings:
+    if call.name in call.comprehension_bindings or call.name in call.lambda_bindings:
         return None
     candidates: List[str] = []
     current_name = call.caller

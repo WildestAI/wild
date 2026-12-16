@@ -2230,6 +2230,51 @@ def test_lambda_named_expression_does_not_shadow_an_enclosing_import(tmp_path):
     assert calls[0]["resolution_method"] == "import_grounded"
 
 
+def test_lambda_parameter_does_not_resolve_to_an_imported_target(tmp_path):
+    """Lambda-local parameters must not produce false import-grounded edges."""
+    root = repo(tmp_path)
+    write(
+        root,
+        "lambda_parameter_shadow.py",
+        "from remote.worker import execute as run_remote\n\n"
+        "def caller():\n"
+        "    thunk = lambda run_remote: run_remote()\n"
+        "    return run_remote()\n",
+    )
+    git(root, "add", "lambda_parameter_shadow.py")
+
+    artifact = analyze_local_diff(str(root), staged=True)
+
+    assert_valid(artifact)
+    calls = [item for item in artifact["relationships"] if item["kind"] == "calls"]
+    assert len(calls) == 1
+    assert calls[0]["resolution_method"] == "import_grounded"
+    assert calls[0]["evidence"][0]["line_start"] == 5
+
+
+def test_lambda_parameter_scope_excludes_defaults_and_default_references(tmp_path):
+    """Lambda defaults resolve in the enclosing scope and bind no extra names."""
+    root = repo(tmp_path)
+    write(
+        root,
+        "lambda_parameter_defaults.py",
+        "from remote.worker import execute as run_remote\n\n"
+        "def caller():\n"
+        "    default_call = lambda run_remote=run_remote(): run_remote()\n"
+        "    default_reference = lambda value=run_remote: run_remote()\n"
+        "    return run_remote()\n",
+    )
+    git(root, "add", "lambda_parameter_defaults.py")
+
+    artifact = analyze_local_diff(str(root), staged=True)
+
+    assert_valid(artifact)
+    calls = [item for item in artifact["relationships"] if item["kind"] == "calls"]
+    assert len(calls) == 3
+    assert all(item["resolution_method"] == "import_grounded" for item in calls)
+    assert {item["evidence"][0]["line_start"] for item in calls} == {4, 5, 6}
+
+
 def test_declaration_headers_keep_imports_visible_before_rebinding(tmp_path):
     """Default and base expressions run before their top-level names bind."""
     root = repo(tmp_path)
