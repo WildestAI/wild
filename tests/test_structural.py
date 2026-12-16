@@ -1772,6 +1772,44 @@ def test_namespace_package_child_imports_resolve_without_init_files(tmp_path):
     )
 
 
+def test_plain_import_does_not_resolve_to_a_namespace_child(tmp_path):
+    """``import package`` never proves a ``package/package.py`` binding."""
+    root = repo(tmp_path)
+    write(root, "package/package.py", "VALUE = 1\n")
+    write(root, "consumer.py", "import package\n")
+    git(root, "add", "package", "consumer.py")
+
+    artifact = analyze_local_diff(str(root), staged=True)
+
+    assert_valid(artifact)
+    assert not any(
+        item["kind"] == "imports"
+        and item["source_id"] == "file::consumer.py"
+        and item["target_id"] == "file::package/package.py"
+        for item in artifact["relationships"]
+    )
+
+
+def test_namespace_child_import_stays_unresolved_when_package_init_can_shadow(tmp_path):
+    """An unchanged initializer can bind the imported name instead of a child."""
+    root = repo(tmp_path)
+    write(root, "package/__init__.py", "child = 1\n")
+    commit(root)
+    write(root, "package/child.py", "VALUE = 1\n")
+    write(root, "consumer.py", "from package import child\n")
+    git(root, "add", "package/child.py", "consumer.py")
+
+    artifact = analyze_local_diff(str(root), staged=True)
+
+    assert_valid(artifact)
+    assert not any(
+        item["kind"] == "imports"
+        and item["source_id"] == "file::consumer.py"
+        and item["target_id"] == "file::package/child.py"
+        for item in artifact["relationships"]
+    )
+
+
 def test_namespace_child_import_does_not_bind_matching_declaration(tmp_path):
     """A namespace-child fallback imports the child module, not its contents."""
     root = repo(tmp_path)
