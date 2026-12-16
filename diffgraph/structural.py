@@ -91,6 +91,7 @@ class _Import:
     bindings: Tuple[str, ...]
     imported_names: Tuple[str, ...]
     scope: Optional[str]
+    is_from_import: bool
 
 
 @dataclass(frozen=True)
@@ -645,7 +646,7 @@ def _parse_python(
                         binding = raw.split(".", 1)[0]
                     imports.append(_Import(
                         raw, node.start_point[0] + 1, node.end_byte, snippet,
-                        (binding,), (raw,), parents[-1][0] if parents else None,
+                        (binding,), (raw,), parents[-1][0] if parents else None, False,
                     ))
             else:
                 # Tree-sitter exposes absolute modules through ``module_name``
@@ -686,7 +687,7 @@ def _parse_python(
                     imports.append(_Import(
                         _node_text(content, module_node), node.start_point[0] + 1,
                         node.end_byte, snippet, tuple(bindings_for_import),
-                        tuple(imported_names), parents[-1][0] if parents else None,
+                        tuple(imported_names), parents[-1][0] if parents else None, True,
                     ))
         elif not parents and node.type in (
             "assignment", "annotated_assignment", "type_alias_statement"
@@ -969,7 +970,8 @@ def _relative_module_name(source_path: str, module: str) -> Optional[str]:
 
 
 def _import_module_path(
-    modules: Dict[str, Optional[str]], module: str, item: _Import
+    modules: Dict[str, Optional[str]], module: str, item: _Import,
+    package_initializers: frozenset[str],
 ) -> Optional[str]:
     """Resolve an import's module, including one changed namespace child.
 
@@ -981,6 +983,8 @@ def _import_module_path(
     direct_path = modules.get(module)
     if direct_path is not None:
         return direct_path
+    if not item.is_from_import or module in package_initializers:
+        return None
     child_paths = {
         modules.get("{}.{}".format(module, imported_name))
         for imported_name in item.imported_names
@@ -989,8 +993,38 @@ def _import_module_path(
     return next(iter(child_paths)) if len(child_paths) == 1 else None
 
 
+def _package_initializers(
+    repository: str, parsed_files: Sequence[_ParsedFile], *, staged: bool,
+    head_oid: Optional[str],
+) -> frozenset[str]:
+    """Return imported packages with an initializer at the analyzed snapshot."""
+    packages = set()
+    for parsed in parsed_files:
+        for item in parsed.new_imports:
+            module = _relative_module_name(parsed.path, item.module)
+            if module:
+                packages.add(module)
+    present = set()
+    for package in packages:
+        initializer = package.replace(".", "/") + "/__init__.py"
+        try:
+            if staged:
+                run_git(repository, "cat-file", "-e", ":" + initializer)
+            elif head_oid is not None:
+                run_git(repository, "cat-file", "-e", "{}:{}".format(head_oid, initializer))
+            elif (Path(repository) / initializer).is_file():
+                present.add(package)
+                continue
+            else:
+                continue
+        except GitSnapshotError:
+            continue
+        present.add(package)
+    return frozenset(present)
+
+
 def _resolved_import_paths(
-    parsed_files: Sequence[_ParsedFile],
+    parsed_files: Sequence[_ParsedFile], package_initializers: frozenset[str] = frozenset(),
 ) -> Dict[Tuple[str, Tuple[str, int]], str]:
     """Resolve import modules to unique changed Python paths."""
     modules = _module_map(parsed_files)
@@ -998,7 +1032,10 @@ def _resolved_import_paths(
     for parsed in parsed_files:
         for key, item in _keyed_imports(parsed.new_imports).items():
             module = _relative_module_name(parsed.path, item.module)
-            target_path = _import_module_path(modules, module, item) if module else None
+            target_path = (
+                _import_module_path(modules, module, item, package_initializers)
+                if module else None
+            )
             if target_path is not None:
                 result[(parsed.path, key)] = target_path
     return result
@@ -1006,6 +1043,7 @@ def _resolved_import_paths(
 
 def _resolved_import_targets(
     parsed_files: Sequence[_ParsedFile],
+    package_initializers: frozenset[str] = frozenset(),
     kinds: Tuple[str, ...] = ("function", "class"),
 ) -> Dict[Tuple[str, Tuple[str, int]], Dict[str, str]]:
     """Resolve in-changeset ``from`` bindings without guessing package state.
@@ -1016,7 +1054,7 @@ def _resolved_import_targets(
     external-import behavior.
     """
     modules = _module_map(parsed_files)
-    import_paths = _resolved_import_paths(parsed_files)
+    import_paths = _resolved_import_paths(parsed_files, package_initializers)
     symbols_by_path = {
         parsed.path: {symbol.qualified_name: symbol for symbol in parsed.new_symbols}
         for parsed in parsed_files
@@ -1027,6 +1065,11 @@ def _resolved_import_targets(
             module = _relative_module_name(parsed.path, item.module)
             module_path = import_paths.get((parsed.path, key))
             if not module or module_path is None:
+                continue
+            # A namespace-child fallback resolves the imported module itself
+            # (``from package import child`` -> ``package/child.py``), not a
+            # declaration with the same spelling inside that module.
+            if modules.get(module) is None:
                 continue
             bindings: Dict[str, str] = {}
             declarations = symbols_by_path[module_path]
@@ -1367,7 +1410,8 @@ def _context_callers(
                 seen_imports.add(edge_id)
                 edges.append({
                     "id": edge_id, "kind": "imports", "source_id": "file::" + path, "target_id": target,
-                    "analysis_source": "structural", "label": "resolved binding: " + binding,
+                    "analysis_source": "structural", "resolution_method": "resolved",
+                    "label": "resolved binding: " + binding,
                     "evidence": [{
                         "kind": "import_statement", "file": path, "line_start": item.line,
                         "line_end": item.line, "snippet": item.snippet, "detail": _parser_provenance(oid),
@@ -1501,8 +1545,14 @@ def analyze_local_diff(
         output = candidate.new_path or old_path
         if output != old_path:
             pre_change_id_paths["sym::{}::".format(old_path)] = "sym::{}::".format(output)
-    cross_import_paths = _resolved_import_paths(cross_file_parses)
-    cross_import_targets = _resolved_import_targets(cross_file_parses)
+    package_initializers = _package_initializers(
+        root, cross_file_parses, staged=staged,
+        head_oid=getattr(resolution, "head_oid", None),
+    )
+    cross_import_paths = _resolved_import_paths(cross_file_parses, package_initializers)
+    cross_import_targets = _resolved_import_targets(
+        cross_file_parses, package_initializers
+    )
     changed_class_ids = {
         _symbol_id(parsed.path, item.qualified_name)
         for parsed in cross_file_parses
@@ -1512,7 +1562,8 @@ def analyze_local_diff(
     # Import attribution is broader than call resolution: any unique top-level
     # declaration can be imported by name, but only callables are call targets.
     cross_import_declarations = _resolved_import_targets(
-        cross_file_parses, kinds=("function", "class", "constant", "type_alias")
+        cross_file_parses, package_initializers,
+        kinds=("function", "class", "constant", "type_alias"),
     )
 
     for entry in resolution.entries:
@@ -1762,6 +1813,7 @@ def analyze_local_diff(
                         "source_id": "file::" + output_path,
                         "target_id": "file::" + resolved_path,
                         "analysis_source": "structural",
+                        "resolution_method": "resolved",
                         "evidence": evidence,
                         "label": "resolved module: " + module,
                     }
@@ -1781,6 +1833,7 @@ def analyze_local_diff(
                             "source_id": "file::" + output_path,
                             "target_id": declaration_id,
                             "analysis_source": "structural",
+                            "resolution_method": "resolved",
                             "evidence": evidence,
                             "label": "resolved binding: " + binding,
                         }
@@ -1793,6 +1846,7 @@ def analyze_local_diff(
                         "source_id": "file::" + output_path,
                         "target_id": target,
                         "analysis_source": "structural",
+                        "resolution_method": "unresolved_external",
                         "evidence": evidence,
                         "label": "unresolved/external module: " + module,
                     }

@@ -304,7 +304,7 @@ def test_binary_python_snapshot_preserves_identity_without_parsing(tmp_path, sta
     artifact = analyze_local_diff(str(root), staged=staged)
 
     assert_valid(artifact)
-    assert artifact["schema_version"] == "2.1"
+    assert artifact["schema_version"] == "2.2"
     assert artifact["symbols"] == []
     assert artifact["relationships"] == []
     assert artifact["metadata"]["files_analyzed"] == 0
@@ -1613,6 +1613,7 @@ def test_relative_from_imports_preserve_package_evidence_and_call_bindings(tmp_p
         if item["kind"] == "imports"
     )
     assert import_edge["label"] == "unresolved/external module: ..pkg"
+    assert import_edge["resolution_method"] == "unresolved_external"
     calls = [item for item in artifact["relationships"] if item["kind"] == "calls"]
     assert len(calls) == 1
     assert calls[0]["source_id"] == "sym::relative_calls.py::caller"
@@ -1664,6 +1665,9 @@ def test_changeset_python_imports_resolve_across_files_conservatively(tmp_path):
     assert relationships[(
         "imports", "file::package/client.py", "file::package/worker.py"
     )]["label"] == "resolved module: .worker"
+    assert relationships[(
+        "imports", "file::package/client.py", "file::package/worker.py"
+    )]["resolution_method"] == "resolved"
     assert (
         "calls", "sym::package/client.py::caller", "sym::package/worker.py::run"
     ) in relationships
@@ -1673,6 +1677,9 @@ def test_changeset_python_imports_resolve_across_files_conservatively(tmp_path):
     assert (
         "imports", "file::fallback.py", "file::package/worker.py"
     ) in relationships
+    assert relationships[(
+        "imports", "file::fallback.py", "file::package/worker.py"
+    )]["resolution_method"] == "resolved"
     # A name that is not a callable declaration must retain the local import
     # stub; a call edge must never point at a file node.
     assert (
@@ -1724,16 +1731,16 @@ def test_resolved_import_bindings_link_files_to_imported_declarations(tmp_path):
 
     assert_valid(artifact)
     bindings = {
-        (item["source_id"], item["target_id"]): item["label"]
+        (item["source_id"], item["target_id"]): (item["label"], item["resolution_method"])
         for item in artifact["relationships"]
         if item["kind"] == "imports" and item["label"].startswith("resolved binding")
     }
     # One edge per imported declaration, even when imported twice; undeclared
     # names, methods, and whole-module imports bind no declaration.
     assert bindings == {
-        ("file::package/client.py", "sym::package/worker.py::run"): "resolved binding: go",
-        ("file::package/client.py", "sym::package/worker.py::LIMIT"): "resolved binding: LIMIT",
-        ("file::package/client.py", "sym::package/worker.py::Engine"): "resolved binding: Engine",
+        ("file::package/client.py", "sym::package/worker.py::run"): ("resolved binding: go", "resolved"),
+        ("file::package/client.py", "sym::package/worker.py::LIMIT"): ("resolved binding: LIMIT", "resolved"),
+        ("file::package/client.py", "sym::package/worker.py::Engine"): ("resolved binding: Engine", "resolved"),
     }
     relationship_ids = [item["id"] for item in artifact["relationships"]]
     assert len(relationship_ids) == len(set(relationship_ids))
@@ -1763,6 +1770,65 @@ def test_namespace_package_child_imports_resolve_without_init_files(tmp_path):
     assert imports[("file::package/relative.py", "file::package/worker.py")]["label"] == (
         "resolved module: ."
     )
+
+
+def test_plain_import_does_not_resolve_to_a_namespace_child(tmp_path):
+    """``import package`` never proves a ``package/package.py`` binding."""
+    root = repo(tmp_path)
+    write(root, "package/package.py", "VALUE = 1\n")
+    write(root, "consumer.py", "import package\n")
+    git(root, "add", "package", "consumer.py")
+
+    artifact = analyze_local_diff(str(root), staged=True)
+
+    assert_valid(artifact)
+    assert not any(
+        item["kind"] == "imports"
+        and item["source_id"] == "file::consumer.py"
+        and item["target_id"] == "file::package/package.py"
+        for item in artifact["relationships"]
+    )
+
+
+def test_namespace_child_import_stays_unresolved_when_package_init_can_shadow(tmp_path):
+    """An unchanged initializer can bind the imported name instead of a child."""
+    root = repo(tmp_path)
+    write(root, "package/__init__.py", "child = 1\n")
+    commit(root)
+    write(root, "package/child.py", "VALUE = 1\n")
+    write(root, "consumer.py", "from package import child\n")
+    git(root, "add", "package/child.py", "consumer.py")
+
+    artifact = analyze_local_diff(str(root), staged=True)
+
+    assert_valid(artifact)
+    assert not any(
+        item["kind"] == "imports"
+        and item["source_id"] == "file::consumer.py"
+        and item["target_id"] == "file::package/child.py"
+        for item in artifact["relationships"]
+    )
+
+
+def test_namespace_child_import_does_not_bind_matching_declaration(tmp_path):
+    """A namespace-child fallback imports the child module, not its contents."""
+    root = repo(tmp_path)
+    write(root, "package/child.py", "def child():\n    return 1\n")
+    write(root, "consumer.py", "from package import child\n")
+    git(root, "add", "package", "consumer.py")
+
+    artifact = analyze_local_diff(str(root), staged=True)
+
+    assert_valid(artifact)
+    imports = {
+        (item["source_id"], item["target_id"]): item
+        for item in artifact["relationships"]
+        if item["kind"] == "imports"
+    }
+    assert ("file::consumer.py", "file::package/child.py") in imports
+    assert (
+        "file::consumer.py", "sym::package/child.py::child"
+    ) not in imports
 
 
 def test_cross_file_import_resolution_handles_module_named_callables(tmp_path):
