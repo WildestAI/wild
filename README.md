@@ -129,7 +129,10 @@ this baseline. Other changed files remain in `files[]` and receive a scoped
 `UNSUPPORTED_LANGUAGE` warning. Syntax/decoding failures receive a scoped
 `PARSE_FAILURE` warning and do not produce invented symbol changes. Imports
 of other changed Python files resolve to that file (and, for named imports, to
-the imported declaration); other imports are labeled unresolved/external.
+the imported declaration); other imports are labeled unresolved/external. Schema
+2.2 makes that boundary machine-readable on every import relationship:
+`resolution_method: "resolved"` for a proven changed-file target and
+`"unresolved_external"` when only the local import evidence node is known.
 Python call edges are emitted only for bare calls that resolve unambiguously
 to a function or class in the same file or through such a resolved import.
 Attribute dispatch (`obj.method()`, `module.func()`) and names shadowed by
